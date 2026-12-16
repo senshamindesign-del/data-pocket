@@ -5,14 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DATA POCKET</title>
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js">function clean(){
-const lines=el('result').value.split(/\r?\n/);
-el('result').value=lines.filter(x=>! /^(?:\s*Cookie\s*|\s*PC\s*|\s*©DAIKOKU DENKI\s*|\s*This site is protected by reCAPTCHA.*|\s*t?the Google\s+Privacy Policy.*|\s*Service\s+apply\.\s*)$/i.test(x)).join('\n');
-}
-function original(){if(raw)el('result').value=raw;else alert('元のデータがありません');}
-async function copyResult(){try{await navigator.clipboard.writeText(el('result').value);alert('コピーしました');}catch(e){alert('コピーできませんでした。手動で選択してください。');}}
-function csv(){const rows=el('result').value.split(/\r?\n/).map(x=>'"'+(/^[\s]*[=+@-]/.test(x)?"'"+x:x).replace(/"/g,'""')+'"');const blob=new Blob(['\uFEFF','読み取り行\r\n',rows.join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='data-pocket.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
-</script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <style>
 body{font-family:sans-serif;background:#edf2f5;color:#183b52;padding:18px}
@@ -93,6 +86,14 @@ alert('保存しました');
 function restore(){
 el('result').value=localStorage.getItem('dp-result-v04')||'';
 }
+function clean(){
+const lines=el('result').value.split(/\r?\n/);
+el('result').value=lines.filter(x=>! /^(?:\s*Cookie\s*|\s*PC\s*|\s*©DAIKOKU DENKI\s*|\s*This site is protected by reCAPTCHA.*|\s*t?the Google\s+Privacy Policy.*|\s*Service\s+apply\.\s*)$/i.test(x)).join('\n');
+}
+function original(){if(raw)el('result').value=raw;else alert('元のデータがありません');}
+async function copyResult(){try{await navigator.clipboard.writeText(el('result').value);alert('コピーしました');}catch(e){alert('コピーできませんでした。手動で選択してください。');}}
+function csv(){const rows=el('result').value.split(/\r?\n/).map(x=>'"'+(/^[\s]*[=+@-]/.test(x)?"'"+x:x).replace(/"/g,'""')+'"');const blob=new Blob(['\uFEFF','読み取り行\r\n',rows.join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='data-pocket.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+
 </script>
 </body>
 </html>
