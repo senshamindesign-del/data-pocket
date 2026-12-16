@@ -1,0 +1,124 @@
+ 
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DATA POCKET</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+body{font-family:sans-serif;background:#edf2f5;color:#183b52;padding:18px}
+section{background:white;padding:18px;border-radius:16px;margin-bottom:16px}
+button{background:#183b52;color:white;border:0;border-radius:10px;padding:15px;width:100%;margin-top:12px;font-size:16px}
+textarea{width:100%;height:240px;box-sizing:border-box;font-size:16px}
+input{max-width:100%}
+</style>
+</head>
+<body>
+<h1>DATA POCKET</h1>
+<p>個人用 Ver.0.5</p>
+<section>
+<h2>1. ファイル選択</h2>
+<input type="file" id="file" accept="image/*,.pdf">
+<p>利用権限のある資料のみ使用してください。</p>
+<button id="start" onclick="readFile()">自動読み取り開始</button>
+<p id="status">ファイルを選択してください</p>
+</section>
+<section>
+<h2>2. 読み取り結果</h2>
+<textarea id="result"></textarea><button onclick="clean()">不要な文章を整理</button><button onclick="original()">元の読み取り結果</button><button onclick="copyResult()">コピー</button><button onclick="csv()">CSV保存（行単位）</button>
+<button onclick="save()">端末に保存</button>
+<button onclick="restore()">前回の結果を表示</button>
+</section>
+<section><h2>3. データ整理・保存</h2><p>元資料の列順と日付を確認してください。機種混在の場合は機種欄を空欄にしてください。</p><label>店舗名 <input id="shop"></label><br><label>機種名 <input id="model"></label><br><label>日付 <input id="day" type="date"></label><button onclick="parseRows()">表に変換</button><p id="report"></p><div style="overflow:auto"><table id="preview"></table></div><details><summary>変換対象外の行</summary><pre id="skipped" style="white-space:pre-wrap"></pre></details><button onclick="storeRows()">確認した表を蓄積</button><button onclick="exportRows(false)">今回の表をCSV保存</button><button onclick="exportRows(true)">蓄積データをCSV保存</button><p id="count"></p></section><script>
+const el=id=>document.getElementById(id); let raw='';
+async function readFile(){
+const f=el('file').files[0];
+if(!f){alert('ファイルを選択してください');return;}
+el('start').disabled=true;
+el('status').textContent='読み取り準備中…';
+let worker;
+try{
+let out=[];
+async function ocr(img){
+if(!worker){
+worker=await Tesseract.createWorker('jpn+eng',1,{
+logger:m=>el('status').textContent='文字認識中 '+Math.round((m.progress||0)*100)+'%'
+});
+}
+return (await worker.recognize(img)).data.text;
+}
+if(f.type==='application/pdf'||f.name.toLowerCase().endsWith('.pdf')){
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
+for(let i=1;i<=pdf.numPages;i++){
+el('status').textContent=i+'/'+pdf.numPages+'ページ処理中';
+const page=await pdf.getPage(i);
+const content=await page.getTextContent();
+let txt=content.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join('');
+if(!txt.trim()){
+const canvas=document.createElement('canvas');
+const v=page.getViewport({scale:1.8});
+canvas.width=v.width;
+canvas.height=v.height;
+await page.render({canvasContext:canvas.getContext('2d'),viewport:v}).promise;
+txt=await ocr(canvas);
+}
+out.push(txt);
+}
+}else{out.push(await ocr(f));}
+parsed=[];el('preview').replaceChildren();el('report').textContent='';el('skipped').textContent='';raw=out.join('\n\n'); el('result').value=raw;
+el('status').textContent='読み取り完了';
+}catch(e){
+el('status').textContent='エラー：'+e.message;
+}finally{
+el('start').disabled=false;
+if(worker)await worker.terminate();
+}
+}
+function save(){
+try{
+localStorage.setItem('dp-result-v05',el('result').value);
+alert('保存しました');
+}catch(e){alert('保存できませんでした');}
+}
+function restore(){
+el('result').value=localStorage.getItem('dp-result-v05')||'';
+}
+function clean(){
+const lines=el('result').value.split(/\r?\n/);
+el('result').value=lines.filter(x=>! /^(?:\s*Cookie\s*|\s*PC\s*|\s*©DAIKOKU DENKI\s*|\s*This site is protected by reCAPTCHA.*|\s*t?the Google\s+Privacy Policy.*|\s*Service\s+apply\.\s*)$/i.test(x)).join('\n');
+}
+function original(){if(raw)el('result').value=raw;else alert('元のデータがありません');}
+async function copyResult(){try{await navigator.clipboard.writeText(el('result').value);alert('コピーしました');}catch(e){alert('コピーできませんでした。手動で選択してください。');}}
+function csv(){const rows=el('result').value.split(/\r?\n/).map(x=>'"'+(/^[\s]*[=+@-]/.test(x)?"'"+x:x).replace(/"/g,'""')+'"');const blob=new Blob(['\uFEFF','読み取り行\r\n',rows.join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='data-pocket.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+
+
+let parsed=[];
+const dbkey='dp-db-v05';
+const headers=['店舗','機種','日付','台番号','総回転数（仮）','BB（仮）','RB（仮）','合算分母（仮）','第6列（未確認）'];
+function parseRows(){
+ const rows=[], skipped=[], seen=new Set();
+ for(const line of el('result').value.split(/\r?\n/)){
+ const s=line.trim();if(!s)continue;
+ const m=s.match(/^(\d{3,5})\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+|--)\s+(\d+|--)$/);
+ if(!m||seen.has(m[1])){skipped.push(s);continue;}
+ seen.add(m[1]);rows.push(m.slice(1));
+ }
+ parsed=rows;const t=el('preview');t.replaceChildren();
+ for(const vals of [headers.slice(3),...rows]){
+ const tr=t.insertRow();for(const v of vals){const td=tr.insertCell();td.textContent=v;td.style.padding='6px';td.style.borderBottom='1px solid #ddd';}
+ }
+ el('report').textContent=rows.length+'件抽出 / 対象外 '+skipped.length+'行。列名は仮です。';
+ el('skipped').textContent=skipped.join('\n');
+}
+function database(){return JSON.parse(localStorage.getItem(dbkey)||'[]');}
+function currentRows(){const shop=el('shop').value.trim(),model=el('model').value.trim(),day=el('day').value;if(!shop||!day||!parsed.length){alert('店舗・日付を入力し、表に変換してください');return null;}return parsed.map(r=>[shop,model,day,...r]);}
+function storeRows(){try{const rows=currentRows();if(!rows)return;const old=database();const key=r=>JSON.stringify([r[0],r[2],r[3]]);const map=new Map(old.map(r=>[key(r),r]));let dup=0;for(const r of rows){if(map.has(key(r)))dup++;}if(dup&&!confirm(dup+'件の同一店舗・日付・台番号を更新しますか？'))return;for(const r of rows)map.set(key(r),r);localStorage.setItem(dbkey,JSON.stringify([...map.values()]));el('count').textContent='蓄積 '+map.size+'件';alert('保存しました');}catch(e){alert('保存エラー：'+e.message);}}
+function exportRows(all){try{const rows=all?database():currentRows();if(!rows||!rows.length)return;const quote=v=>'"'+(/^[\s]*[=+@-]/.test(v)&&v!=='--'?"'"+v:v).replace(/"/g,'""')+'"';const blob=new Blob(['\uFEFF',[headers,...rows].map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=all?'data-pocket-history.csv':'data-pocket-table.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){alert(e.message);}}
+try{el('count').textContent='蓄積 '+database().length+'件';}catch(e){}
+
+</script>
+</body>
+</html>
