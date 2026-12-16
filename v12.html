@@ -1,0 +1,163 @@
+ 
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DATA POCKET</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+body{font-family:sans-serif;background:#edf2f5;color:#183b52;padding:18px}
+section{background:white;padding:18px;border-radius:16px;margin-bottom:16px}
+button{background:#183b52;color:white;border:0;border-radius:10px;padding:15px;width:100%;margin-top:12px;font-size:16px}
+textarea{width:100%;height:240px;box-sizing:border-box;font-size:16px}
+input{max-width:100%}
+table{border-collapse:collapse;width:max-content;min-width:100%;font-size:14px}td,th{white-space:nowrap;padding:8px;border-bottom:1px solid #ddd;text-align:left}input,select{font-size:16px;padding:8px;box-sizing:border-box}label{display:block;margin:8px 0}section{min-width:0}table button{width:auto;padding:8px;margin:0;font-size:13px}select{max-width:100%;min-width:0}#batch{display:block;width:100%;overflow:hidden;text-overflow:ellipsis}#status{overflow-wrap:anywhere}section{box-sizing:border-box;max-width:100%}label input:not([type=file]),label select{display:block;width:100%;margin-top:6px}label input[type=date]{min-height:44px}pre{overflow-wrap:anywhere}details summary{cursor:pointer;padding:10px 0}#preview input{max-width:100%}#status{font-size:14px}button:disabled{opacity:.5}</style>
+</head>
+<body>
+<h1>DATA POCKET</h1>
+<p>個人用 Ver.1.2</p>
+<section>
+<h2>1. ファイル選択</h2>
+<input type="file" id="file" multiple accept="image/*,.pdf">
+<p>利用権限のある資料のみ使用してください。</p>
+<button id="start" onclick="readFile()">自動読み取り開始</button>
+<p>複数ファイルを選択できます。文字補正と表変換を自動実行します。日付と数値を元資料で確認してから保存してください。</p><label>読み取り済みファイル <select id="batch" onchange="selectBatch()"></select></label><p id="status">ファイルを選択してください</p>
+</section>
+<section>
+<h2>2. 読み取り結果</h2>
+<p id="readSummary" role="status"></p><details id="rawPanel"><summary>読み取り文字・補助操作を表示</summary><textarea id="result"></textarea><button onclick="clean()">不要な文章を整理・文字補正</button><button onclick="original()">元の読み取り結果</button><button onclick="copyResult()">コピー</button><button onclick="csv()">CSV保存（行単位）</button>
+<button onclick="save()">端末に保存</button>
+<button onclick="restore()">前回の結果を表示</button></details>
+</section>
+<section><h2>3. データ整理・保存</h2><p>元資料の列順と日付を確認してください。表の数値は保存前に直接修正できます。機種混在の場合は機種欄を空欄にしてください。</p><label>店舗名 <input id="shop" list="shops"></label><label>機種名 <input id="model" list="models"></label><label>対象日（元資料で確認） <input id="day" type="date" required></label><button onclick="parseRows()">表に変換</button><p id="report"></p><p id="validation" role="status"></p><div style="overflow:auto"><table id="preview"></table></div><details><summary>変換対象外の行</summary><pre id="skipped" style="white-space:pre-wrap"></pre></details><button onclick="storeRows()">確認した表を蓄積</button><button onclick="exportRows(false)">今回の表をCSV保存</button><button onclick="exportRows(true)">蓄積データをCSV保存</button><p id="count"></p></section><section><h2>4. 保存データ管理</h2><datalist id="shops"></datalist><datalist id="models"></datalist><label>店舗 <select id="fs" onchange="renderHistory()"></select></label><label>機種 <select id="fm" onchange="renderHistory()"></select></label><label>日付 <input type="date" id="fd" onchange="renderHistory()"></label><button onclick="el('fs').value='';el('fm').value='';el('fd').value='';renderHistory()">検索解除</button><p id="historyCount"></p><div style="overflow:auto"><table id="history"></table></div><button onclick="backup()">バックアップ保存（JSON）</button><label>バックアップ復元 <input type="file" id="backupFile" accept=".json,application/json"></label><button onclick="importBackup()">復元（既存データと統合）</button></section><section><h2>5. データ集計</h2><label>店舗<select id="as" onchange="analyze()"></select></label><label>機種<select id="am" onchange="analyze()"></select></label><label>開始日<input type="date" id="af" onchange="analyze()"></label><label>終了日<input type="date" id="at" onchange="analyze()"></label><label>台番号<input id="an" inputmode="numeric" onchange="analyze()"></label><label>集計単位<select id="ag" onchange="analyze()"><option value="day">日別</option><option value="weekday">曜日別</option><option value="shop">店舗別</option><option value="model">機種別</option></select></label><p id="asummary"></p><div id="agraph"></div><div style="overflow:auto"><table id="atable"></table></div><p>保存済みデータのみ集計。差枚・勝率は元データにないため表示しません。ARTの不明値は集計対象外。</p></section><script>
+const el=id=>document.getElementById(id); let raw='';let batch=[];function batchLabel(b){const p=b.name.normalize('NFKC').split(/[|｜]/).map(x=>x.trim());return (p.length>=3?p[1]+' / '+p[2]:b.name.slice(0,55))+' ['+(b.state||'読み取り済み')+']';}
+function markBatch(state){const b=batch[Number(el('batch').value)];if(!b)return;b.state=state;const o=Array.from(el('batch').options).find(x=>x.value===el('batch').value);if(o)o.textContent=batchLabel(b);}
+function selectBatch(){const b=batch[Number(el('batch').value)];if(!b)return;parsed=[];el('preview').replaceChildren();el('validation').textContent='';el('report').textContent='再変換してください';raw=b.text;el('result').value=correctedText(raw);el('rawPanel').open=false;el('shop').value='';el('model').value='';el('day').value='';const p=b.name.normalize('NFKC').split(/[|｜]/).map(x=>x.trim());if(p.length>=3&&p[0]==='出玉情報'){el('shop').value=p[1].replace(/\s+/g,' ');el('model').value=p[2].replace(/東京グール/g,'東京喰種');}const d=b.name.match(/(20\d{2})[-_年](\d{1,2})[-_月](\d{1,2})/);if(d){el('day').value=d[1]+'-'+d[2].padStart(2,'0')+'-'+d[3].padStart(2,'0');}el('status').textContent='確認中：'+b.name;parseRows();}
+async function readFile(){
+const files=Array.from(el('file').files);
+if(!files.length){alert('ファイルを選択してください');return;}
+el('start').disabled=true;
+el('status').textContent='読み取り準備中…';
+let worker;
+try{
+batch=[];el('batch').replaceChildren();
+async function ocr(img){
+if(!worker){
+worker=await Tesseract.createWorker('jpn+eng',1,{
+logger:m=>el('status').textContent='文字認識中 '+Math.round((m.progress||0)*100)+'%'
+});
+}
+return (await worker.recognize(img)).data.text;
+}
+for(const f of files){let out=[];try{if(f.type==='application/pdf'||f.name.toLowerCase().endsWith('.pdf')){
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
+for(let i=1;i<=pdf.numPages;i++){
+el('status').textContent=i+'/'+pdf.numPages+'ページ処理中';
+const page=await pdf.getPage(i);
+const content=await page.getTextContent();
+let txt=content.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join('');
+if(!txt.trim()){
+const canvas=document.createElement('canvas');
+const v=page.getViewport({scale:1.8});
+canvas.width=v.width;
+canvas.height=v.height;
+await page.render({canvasContext:canvas.getContext('2d'),viewport:v}).promise;
+txt=await ocr(canvas);
+}
+out.push(txt);
+}
+}else{out.push(await ocr(f));}
+batch.push({name:f.name,text:out.join('\n\n')});el('batch').appendChild(new Option(batchLabel(batch[batch.length-1]),String(batch.length-1)));}catch(e){el('batch').appendChild(new Option('失敗：'+f.name,'error',false,false));el('batch').lastChild.disabled=true;}}if(batch.length){el('batch').value='0';selectBatch();}else{invalidate();raw='';el('result').value='';}el('status').textContent='読み取り完了 '+batch.length+'/'+files.length+'件。ファイルごとに確認してください。'
+}catch(e){
+el('status').textContent='エラー：'+e.message;
+}finally{
+el('start').disabled=false;
+if(worker)await worker.terminate();
+}
+}
+function save(){
+try{
+localStorage.setItem('dp-result-v05',el('result').value);
+alert('保存しました');
+}catch(e){alert('保存できませんでした');}
+}
+function invalidate(){el('readSummary').textContent='再変換が必要です';markBatch('読み取り済み');parsed=[];el('preview').replaceChildren();el('validation').textContent='';el('report').textContent='再変換してください';}
+function restore(){invalidate();
+el('result').value=localStorage.getItem('dp-result-v05')||'';parseRows();
+}
+function correctedText(value){
+const lines=value.split(/\r?\n/);
+return lines.filter(x=>! /^(?:\s*Cookie\s*|\s*PC\s*|\s*©DAIKOKU DENKI\s*|\s*This site is protected by reCAPTCHA.*|\s*t?the Google\s+Privacy Policy.*|\s*Service\s+apply\.\s*)$/i.test(x)).join('\n').split('\n').map(line=>/^\s*\d{3,5}\s+\d/.test(line)?line:line.replace(/馬\s*番/g,'台番').replace(/累\s*計\s*ゲ\s*[－ー-]\s*ム/g,'累計ゲーム').replace(/(BB|RB|ART)\s*回\s*数/g,'$1回数').replace(/合\s*成\s*確\s*率/g,'合成確率').replace(/東京グール/g,'東京喰種')).join('\n');
+}
+function clean(){invalidate();el('result').value=correctedText(el('result').value);parseRows();}
+function original(){invalidate();if(raw){el('result').value=raw;parseRows();}else alert('元のデータがありません');}
+async function copyResult(){try{await navigator.clipboard.writeText(el('result').value);alert('コピーしました');}catch(e){alert('コピーできませんでした。手動で選択してください。');}}
+function csv(){const rows=el('result').value.split(/\r?\n/).map(x=>'"'+(/^[\s]*[=+@-]/.test(x)?"'"+x:x).replace(/"/g,'""')+'"');const blob=new Blob(['\uFEFF','読み取り行\r\n',rows.join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='data-pocket.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+
+
+let parsed=[];
+const dbkey='dp-db-v05';
+const headers=['店舗','機種','日付','台番号','累計ゲーム','BB回数','RB回数','合成確率（分母）','ART回数'];
+function parseRows(){
+ const rows=[], skipped=[], seen=new Set();
+ for(const line of el('result').value.split(/\r?\n/)){
+ const s=line.normalize('NFKC').replace(/[−–—ー]{2}/g,'--').trim();if(!s)continue;
+ const m=s.match(/^(\d{3,5})\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+|--)\s+(\d+|--)$/);
+ if(!m){skipped.push(s);continue;}if(seen.has(m[1])){skipped.push('台番号重複：'+s);rows.push(m.slice(1));continue;}
+ seen.add(m[1]);rows.push(m.slice(1));
+ }
+ parsed=rows;const t=el('preview');t.replaceChildren();
+ const h=t.insertRow();for(const v of headers.slice(3)){const th=document.createElement('th');th.textContent=v;h.appendChild(th);}
+ rows.forEach((r,i)=>{const tr=t.insertRow();r.forEach((v,j)=>{const td=tr.insertCell();const input=document.createElement('input');input.value=v;input.setAttribute('aria-label',headers[j+3]+' '+(i+1));input.style.width='85px';input.inputMode=j<4?'numeric':'text';input.oninput=()=>{r[j]=input.value.trim();checkPreview();};td.appendChild(input);});});
+ el('readSummary').textContent=rows.length+'件の台データを抽出しました。下の表で確認してください。';el('report').textContent=rows.length+'件抽出 / 対象外 '+skipped.length+'行。元資料と照合してください。';
+ el('skipped').textContent=skipped.join('\n');checkPreview();markBatch(rows.length?'表変換済み '+rows.length+'件':'要確認');
+}
+function checkPreview(){
+ const errors=[];const warnings=[];const seen=new Set();
+ parsed.forEach((r,i)=>{if(!/^\d{3,5}$/.test(r[0])||!r.slice(1,4).every(v=>/^\d+$/.test(v))||!r.slice(4).every(v=>/^(\d+|--)$/.test(v)))errors.push((i+1)+'行目: 数値形式');
+ if(Number(r[2])+Number(r[3])>Number(r[1]))warnings.push(r[0]+'番: 回数とゲーム数を照合');if(seen.has(r[0]))errors.push((i+1)+'行目: 台番号重複');seen.add(r[0]);
+ const n=Number(r[2])+Number(r[3]);if(n>0&&r[4]!=='--'&&Math.abs(Number(r[1])/n-Number(r[4]))>1)warnings.push(r[0]+'番: 合成確率を照合');
+ });
+ el('validation').textContent=errors.concat(warnings).join(' / ')||'形式チェックOK（元資料との照合は必要）';return {errors,warnings};
+}
+function database(){return JSON.parse(localStorage.getItem(dbkey)||'[]');}
+function currentRows(){const shop=el('shop').value.trim(),model=el('model').value.trim(),day=el('day').value;if(!shop||!day||!parsed.length){alert('店舗・日付を入力し、表に変換してください');return null;}const c=checkPreview();if(c.errors.length){alert('数値形式・重複を修正してください');return null;}if(c.warnings.length&&!confirm('合成確率に確認が必要な行があります。元資料と照合しましたか？'))return null;return parsed.map(r=>[shop,model,day,...r]);}
+function storeRows(){try{const rows=currentRows();if(!rows)return;const old=database();const key=r=>JSON.stringify([r[0],r[2],r[3]]);const map=new Map(old.map(r=>[key(r),r]));let dup=0;for(const r of rows){if(map.has(key(r)))dup++;}if(dup&&!confirm(dup+'件の同一店舗・日付・台番号を更新しますか？'))return;for(const r of rows)map.set(key(r),r);localStorage.setItem(dbkey,JSON.stringify([...map.values()]));el('count').textContent='蓄積 '+map.size+'件';refreshHistory();markBatch('保存済み '+rows.length+'件');alert('保存しました');const next=batch.findIndex((b,i)=>i>Number(el('batch').value)&&!String(b.state||'').startsWith('保存済み'));if(next>=0){el('batch').value=String(next);selectBatch();}}catch(e){alert('保存エラー：'+e.message);}}
+function exportRows(all){try{const rows=all?database():currentRows();if(!rows||!rows.length)return;const quote=v=>'"'+(/^[\s]*[=+@-]/.test(v)&&v!=='--'?"'"+v:v).replace(/"/g,'""')+'"';const blob=new Blob(['\uFEFF',[headers,...rows].map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=all?'data-pocket-history.csv':'data-pocket-table.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){alert(e.message);}}
+try{el('count').textContent='蓄積 '+database().length+'件';}catch(e){}
+
+
+const rowKey=r=>JSON.stringify([r[0],r[2],r[3]]);
+function validRow(r){return Array.isArray(r)&&r.length===9&&r.every(v=>typeof v==='string')&&r[0].trim()&&/^\d{4}-\d{2}-\d{2}$/.test(r[2])&&/^\d{3,5}$/.test(r[3])&&r.slice(4,7).every(v=>/^\d+$/.test(v))&&r.slice(7).every(v=>/^(?:\d+|--)$/.test(v));}
+function refreshHistory(){
+ const rows=database();
+ for(const [i,list,filter] of [[0,'shops','fs'],[1,'models','fm']]){
+ const vals=[...new Set(rows.map(r=>r[i]).filter(Boolean))].sort();const prev=el(filter).value;el(list).replaceChildren();el(filter).replaceChildren(new Option('すべて',''));
+ for(const v of vals){el(list).appendChild(new Option(v,v));el(filter).appendChild(new Option(v,v));}if(vals.includes(prev))el(filter).value=prev;
+ }
+ el('count').textContent='蓄積 '+rows.length+'件';renderHistory();refreshAnalysis();
+}
+function renderHistory(){
+ const rows=database().filter(r=>(!el('fs').value||r[0]===el('fs').value)&&(!el('fm').value||r[1]===el('fm').value)&&(!el('fd').value||r[2]===el('fd').value)).sort((a,b)=>b[2].localeCompare(a[2])||a[0].localeCompare(b[0])||Number(a[3])-Number(b[3]));
+ const t=el('history');t.replaceChildren();const h=t.insertRow();for(const v of [...headers,'操作']){const th=document.createElement('th');th.textContent=v;h.appendChild(th);}
+ for(const r of rows.slice(0,300)){const tr=t.insertRow();for(const v of r)tr.insertCell().textContent=v;const td=tr.insertCell();for(const [label,fn] of [['修正',()=>editRow(r)],['削除',()=>deleteRow(r)]]){const b=document.createElement('button');b.textContent=label;b.onclick=fn;td.appendChild(b);}}
+ el('historyCount').textContent=rows.length+'件'+(rows.length>300?'（先頭300件を表示。絞り込んでください）':'');
+}
+function persist(rows){localStorage.setItem(dbkey,JSON.stringify(rows));refreshHistory();}
+function editRow(r){try{const next=[];for(let i=0;i<r.length;i++){const v=prompt(headers[i],r[i]);if(v===null)return;next.push(v.trim());}if(!validRow(next))return alert('入力形式を確認してください');const rows=database().filter(x=>rowKey(x)!==rowKey(r));if(rows.some(x=>rowKey(x)===rowKey(next)))return alert('同じ店舗・日付・台番号が存在します');if(confirm('修正を保存しますか？'))persist([...rows,next]);}catch(e){alert(e.message);}}
+function deleteRow(r){try{if(confirm(r[0]+' '+r[2]+' 台番号 '+r[3]+' を削除しますか？'))persist(database().filter(x=>rowKey(x)!==rowKey(r)));}catch(e){alert(e.message);}}
+function backup(){const blob=new Blob([JSON.stringify({format:'data-pocket-v1',rows:database()},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='data-pocket-backup.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+async function importBackup(){try{const f=el('backupFile').files[0];if(!f)return alert('ファイルを選択してください');const data=JSON.parse(await f.text());if(data.format!=='data-pocket-v1'||!Array.isArray(data.rows)||!data.rows.every(validRow))return alert('バックアップ形式が正しくありません');const map=new Map(database().map(r=>[rowKey(r),r]));let duplicates=0;for(const r of data.rows){if(map.has(rowKey(r)))duplicates++;else map.set(rowKey(r),r);}if(confirm(data.rows.length+'件を読み込みます。重複 '+duplicates+'件は既存データを優先します。'))persist([...map.values()]);}catch(e){alert('復元エラー：'+e.message);}}
+el('result').addEventListener('input',invalidate);for(const id of ['shop','model','day'])el(id).addEventListener('change',()=>{if(parsed.length){markBatch('要確認');el('report').textContent='店舗・機種・日付を変更しました。保存前に確認してください。';}});
+
+function refreshAnalysis(){for(const [id,i] of [['as',0],['am',1]]){const e=el(id),prev=e.value;e.replaceChildren(new Option('すべて',''));for(const v of [...new Set(database().map(r=>r[i]).filter(Boolean))].sort())e.appendChild(new Option(v,v));e.value=Array.from(e.options).some(o=>o.value===prev)?prev:'';}analyze();}
+function analyze(){const rows=database().filter(r=>(!el('as').value||r[0]===el('as').value)&&(!el('am').value||r[1]===el('am').value)&&(!el('af').value||r[2]>=el('af').value)&&(!el('at').value||r[2]<=el('at').value)&&(!el('an').value||r[3]===el('an').value.trim()));const groups=new Map();const mode=el('ag').value;for(const r of rows){const k=mode==='day'?r[2]:mode==='shop'?r[0]:mode==='model'?(r[1]||'未分類'):['日','月','火','水','木','金','土'][new Date(r[2]+'T12:00:00').getDay()];const a=groups.get(k)||[0,0,0,0,0,0];a[0]++;a[1]+=Number(r[4]);a[2]+=Number(r[5]);a[3]+=Number(r[6]);if(r[8]!=='--'){a[4]+=Number(r[8]);a[5]++;}groups.set(k,a);}const entries=[...groups].sort((a,b)=>mode==='weekday'?'月火水木金土日'.indexOf(a[0])-'月火水木金土日'.indexOf(b[0]):a[0].localeCompare(b[0]));el('asummary').textContent=rows.length+'件 / 累計ゲーム '+rows.reduce((n,r)=>n+Number(r[4]),0).toLocaleString();const t=el('atable');t.replaceChildren();for(const vals of [['区分','件数','総ゲーム','平均ゲーム','BB','RB','ART（判明分）'],...entries.map(([k,a])=>[k,a[0],a[1],Math.round(a[1]/a[0]),a[2],a[3],a[5]?a[4]:'--'])]){const tr=t.insertRow();for(const v of vals)tr.insertCell().textContent=v;}const g=el('agraph');g.replaceChildren();const max=Math.max(1,...entries.map(([k,a])=>a[1]/a[0]));for(const [k,a] of entries){const d=document.createElement('div');d.style.margin='10px 0';const label=document.createElement('div');label.textContent=k+'：平均 '+Math.round(a[1]/a[0])+' G';const bar=document.createElement('div');bar.style.cssText='height:12px;border-radius:5px;background:#367c99;width:'+(100*a[1]/a[0]/max)+'%';d.append(label,bar);g.appendChild(d);}}
+
+try{refreshHistory();}catch(e){el('historyCount').textContent='保存データの読み込みエラー：'+e.message;}
+
+</script>
+</body>
+</html>
